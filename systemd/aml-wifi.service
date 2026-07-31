@@ -1,0 +1,18 @@
+[Unit]
+Description=On-board WiFi (iTON AW3155-50R / Amlogic W155S1) bring-up
+Documentation=file:/usr/local/bin/wifi-up
+After=sysinit.target
+ConditionPathExists=/usr/local/bin/wifi-up
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/wifi-up
+# wifi-up waits up to 15s for the chip to enumerate; cap the whole thing so a
+# WiFi problem can never hold the boot hostage.
+TimeoutStartSec=120
+# The box must still come up (and stay reachable over ethernet) if this fails.
+SuccessExitStatus=0 1
+
+[Install]
+WantedBy=multi-user.target

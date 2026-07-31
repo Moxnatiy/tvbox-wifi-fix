@@ -1,0 +1,567 @@
+diff --git a/project_w1/vmac/.Module.symvers.cmd b/project_w1/vmac/.Module.symvers.cmd
+new file mode 100644
+index 0000000..d52a4ff
+--- /dev/null
++++ b/project_w1/vmac/.Module.symvers.cmd
+@@ -0,0 +1 @@
++savedcmd_Module.symvers :=  /usr/src/linux-headers-6.18.40-meson64/scripts/mod/modpost -M          -o Module.symvers -n -T modules.order -i /usr/src/linux-headers-6.18.40-meson64/Module.symvers -e 
+diff --git a/project_w1/vmac/.aml_sdio.mod.cmd b/project_w1/vmac/.aml_sdio.mod.cmd
+new file mode 100644
+index 0000000..7b3cf07
+--- /dev/null
++++ b/project_w1/vmac/.aml_sdio.mod.cmd
+@@ -0,0 +1 @@
++savedcmd_aml_sdio.mod := printf '%s\n'   w1_sdio/w1_sdio.o | awk '!x[$$0]++ { print("./"$$0) }' > aml_sdio.mod
+diff --git a/project_w1/vmac/.modules.order.cmd b/project_w1/vmac/.modules.order.cmd
+new file mode 100644
+index 0000000..668ef94
+--- /dev/null
++++ b/project_w1/vmac/.modules.order.cmd
+@@ -0,0 +1 @@
++savedcmd_modules.order := {   echo aml_sdio.o;   echo vlsicomm.o; :; } > modules.order
+diff --git a/project_w1/vmac/.vlsicomm.mod.cmd b/project_w1/vmac/.vlsicomm.mod.cmd
+new file mode 100644
+index 0000000..47398f5
+--- /dev/null
++++ b/project_w1/vmac/.vlsicomm.mod.cmd
+@@ -0,0 +1 @@
++savedcmd_vlsicomm.mod := printf '%s\n'   aml_compat.o print_version.o rc80211_minstrel.o rc80211_minstrel_ht.o rc80211_minstrel_init.o wifi_android.o wifi_cfg80211.o wifi_clock_measure.o wifi_cmd_func.o wifi_common.o wifi_debug.o wifi_drv_capture.o wifi_drv_config.o wifi_drv_if.o wifi_drv_main.o wifi_drv_power.o wifi_drv_recv.o wifi_drv_reg_ops.o wifi_drv_statistic.o wifi_drv_timer.o wifi_drv_uapsd.o wifi_drv_xmit.o wifi_hal.o wifi_hal_cmd.o wifi_hal_platform.o wifi_hal_txdesc.o wifi_hif.o wifi_iwpriv_cmd.o wifi_mac_acl.o wifi_mac_action.o wifi_mac_amsdu.o wifi_mac_beacon.o wifi_mac_chan.o wifi_mac_concurrent.o wifi_mac_encrypt.o wifi_mac_if.o wifi_mac_monitor.o wifi_mac_p2p.o wifi_mac_pmf.o wifi_mac_power.o wifi_mac_rate.o wifi_mac_recv.o wifi_mac_sae.o wifi_mac_scan.o wifi_mac_sta.o wifi_mac_xmit.o wifi_phy.o wifi_pkt_desc.o wifi_pt_if.o wifi_pt_init.o wifi_pt_network.o wifi_rate_ctrl.o wifi_sdio.o wifi_share_fifo.o wifi_skbbuf.o crypto/aes-ccm.o crypto/aes-ctr.o crypto/aes-gcm.o crypto/aes-internal-enc.o crypto/aes-internal.o crypto/aes-omac1.o crypto/aes-siv.o crypto/aml_crypto_wrap.o crypto/ccmp.o crypto/sha256-internal.o crypto/sha256-prf.o crypto/sha256.o | awk '!x[$$0]++ { print("./"$$0) }' > vlsicomm.mod
+diff --git a/project_w1/vmac/Makefile b/project_w1/vmac/Makefile
+index 30e9117..3eef8c2 100644
+--- a/project_w1/vmac/Makefile
++++ b/project_w1/vmac/Makefile
+@@ -65,7 +65,7 @@ CONFIG_BT_RF_SUPPORT=n
+ CONFIG_AML_CFG80211=y
+ CONFIG_AML_P2P=y
+ CONFIG_SDIO=y
+-CONFIG_MAC_SUPPORT=y
++CONFIG_MAC_SUPPORT=n
+ CONFIG_WIFI_CAPTURE=y
+ TARGET = vlsicomm
+ 
+@@ -87,7 +87,8 @@ EXTRA_CFLAGS += -DSRAM_CONCURRENT
+ EXTRA_CFLAGS += -DCTS_VERIFIER_GAS
+ #EXTRA_CFLAGS += -DRX_PN_CHECK
+ #EXTRA_CFLAGS += -DCONFIG_COMPAT
+-EXTRA_CFLAGS += -DCONFIG_AML_USE_STATIC_BUF
++# needs the vendor BSP header linux/amlogic/wlan_plat.h; plain kmalloc works
++#EXTRA_CFLAGS += -DCONFIG_AML_USE_STATIC_BUF
+ EXTRA_CFLAGS += -DSDIO_BUILD_IN
+ #EXTRA_CFLAGS += -DDEBUG_MALLOC
+ #EXTRA_CFLAGS += -DCONFIG_DPD_ENABLE
+@@ -103,8 +104,8 @@ EXTRA_CFLAGS += -DCONFIG_GXL
+ EXTRA_CFLAGS += -DCONFIG_HAS_WAKELOCK
+ #EXTRA_CFLAGS += -DCONFIG_RTC_ENABLE
+ #EXTRA_CFLAGS += -DCONFIG_GPIO_RESET
+-EXTRA_CFLAGS += -DUSE_GPIO_IRQ=1
+-EXTRA_CFLAGS += -DUSE_SDIO_IRQ=0
++EXTRA_CFLAGS += -DUSE_GPIO_IRQ=0
++EXTRA_CFLAGS += -DUSE_SDIO_IRQ=1
+ endif
+ 
+ ifeq ($(CLANG_VERSION), r437112)
+@@ -176,6 +177,14 @@ endif
+ endif#CONFIG_AML_CFG80211
+ endif#CONFIG_CFG80211
+ 
++# built from the vendor BSP hook we disabled above
++DISCARD += aml_static_buf.o
++
++# kbuild dropped EXTRA_CFLAGS support; forward it to the modern variable
++ccflags-y += $(EXTRA_CFLAGS)
++ccflags-y += -include $(src)/aml_compat.h
++ccflags-y += -I$(src)/compat_include
++
+ TARGET_LIST := $(filter-out $(DISCARD), $(TARGET_FILE))
+ $(TARGET)-objs = $(TARGET_LIST)
+ 
+diff --git a/project_w1/vmac/aml_compat.c b/project_w1/vmac/aml_compat.c
+new file mode 100644
+index 0000000..5b85736
+--- /dev/null
++++ b/project_w1/vmac/aml_compat.c
+@@ -0,0 +1,13 @@
++/* Stubs for Amlogic BSP hooks that mainline does not provide.
++ *
++ * On a vendor kernel these live in the platform code. Here the WiFi rail and
++ * reset line are driven by the mmc-pwrseq-simple node in the device tree
++ * before the SDIO card is probed, so the driver's own power hook has nothing
++ * left to do.
++ */
++#include <linux/module.h>
++
++void set_usb_wifi_power(int is_on)
++{
++    (void)is_on;
++}
+diff --git a/project_w1/vmac/aml_compat.h b/project_w1/vmac/aml_compat.h
+new file mode 100644
+index 0000000..0abe649
+--- /dev/null
++++ b/project_w1/vmac/aml_compat.h
+@@ -0,0 +1,40 @@
++/* Compatibility shims for building this 4.9-era vendor driver on 6.x kernels.
++ * Force-included for every translation unit via ccflags-y.
++ */
++#ifndef _AML_COMPAT_H_
++#define _AML_COMPAT_H_
++
++#include <linux/version.h>
++#include <linux/random.h>
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 0)
++/* prandom_bytes() was folded into get_random_bytes() */
++#define prandom_bytes(buf, len) get_random_bytes((buf), (len))
++#endif
++
++
++#include <linux/timer.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
++/* del_timer()/del_timer_sync() were renamed */
++#define del_timer(t)      timer_delete(t)
++#define del_timer_sync(t) timer_delete_sync(t)
++#endif
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
++/* from_timer() became timer_container_of() */
++#define from_timer(var, callback_timer, timer_fieldname) \
++    timer_container_of(var, callback_timer, timer_fieldname)
++#endif
++
++#include <linux/kthread.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 17, 0)
++/* complete_and_exit() moved into the kthread namespace */
++#define complete_and_exit(c, code) kthread_complete_and_exit(c, code)
++#endif
++
++/* Dropped from cfg80211; it only suppressed a disconnect on regdomain change. */
++#ifndef REGULATORY_IGNORE_STALE_KICKOFF
++#define REGULATORY_IGNORE_STALE_KICKOFF 0
++#endif
++
++#endif /* _AML_COMPAT_H_ */
+diff --git a/project_w1/vmac/compat_include/linux/amlogic/aml_gpio_consumer.h b/project_w1/vmac/compat_include/linux/amlogic/aml_gpio_consumer.h
+new file mode 100644
+index 0000000..94de305
+--- /dev/null
++++ b/project_w1/vmac/compat_include/linux/amlogic/aml_gpio_consumer.h
+@@ -0,0 +1,23 @@
++/* Stub for the Amlogic BSP GPIO header, which mainline does not ship.
++ * The driver is built with USE_GPIO_IRQ=0 (in-band SDIO interrupt instead),
++ * so these values only need to exist, not to be meaningful.
++ */
++#ifndef _AML_GPIO_CONSUMER_STUB_H_
++#define _AML_GPIO_CONSUMER_STUB_H_
++
++#define GPIOX_6     234
++#define GPIOX_7     235
++#define GPIOX_10    238
++#define GPIOX_20    248
++
++#define FILTER_NUM0 0
++#define FILTER_NUM4 4
++
++#define GPIO_IRQ_HIGH    0
++#define GPIO_IRQ_LOW     1
++#define GPIO_IRQ_RISING  2
++#define GPIO_IRQ_FALLING 3
++
++#define AML_GPIO_IRQ(irq, filter, type) (0)
++
++#endif
+diff --git a/project_w1/vmac/crypto/sha256-internal.c b/project_w1/vmac/crypto/sha256-internal.c
+index e93669d..2c44d9f 100644
+--- a/project_w1/vmac/crypto/sha256-internal.c
++++ b/project_w1/vmac/crypto/sha256-internal.c
+@@ -26,13 +26,13 @@
+ int sha256_vector(size_t num_elem, const u8 *addr[], const size_t *len,
+ 		  u8 *mac)
+ {
+-	struct sha256_state ctx;
++	struct aml_sha256_state ctx;
+ 	size_t i;
+ 
+ 	if (TEST_FAIL())
+ 		return -1;
+ 
+-	sha256_init(&ctx);
++	aml_sha256_init(&ctx);
+ 	for (i = 0; i < num_elem; i++)
+ 		if (sha256_process(&ctx, addr[i], len[i]))
+ 			return -1;
+@@ -82,7 +82,7 @@ static const unsigned long K[64] = {
+ #endif
+ 
+ /* compress 512-bits */
+-static int sha256_compress(struct sha256_state *md, unsigned char *buf)
++static int sha256_compress(struct aml_sha256_state *md, unsigned char *buf)
+ {
+ 	u32 S[8], W[64], t0, t1;
+ 	u32 t;
+@@ -125,7 +125,7 @@ static int sha256_compress(struct sha256_state *md, unsigned char *buf)
+ 
+ 
+ /* Initialize the hash state */
+-void sha256_init(struct sha256_state *md)
++void aml_sha256_init(struct aml_sha256_state *md)
+ {
+ 	md->curlen = 0;
+ 	md->length = 0;
+@@ -146,7 +146,7 @@ void sha256_init(struct sha256_state *md)
+    @param inlen  The length of the data (octets)
+    @return CRYPT_OK if successful
+ */
+-int sha256_process(struct sha256_state *md, const unsigned char *in,
++int sha256_process(struct aml_sha256_state *md, const unsigned char *in,
+ 		   unsigned long inlen)
+ {
+ 	unsigned long n;
+@@ -186,7 +186,7 @@ int sha256_process(struct sha256_state *md, const unsigned char *in,
+    @param out [out] The destination of the hash (32 bytes)
+    @return CRYPT_OK if successful
+ */
+-int sha256_done(struct sha256_state *md, unsigned char *out)
++int sha256_done(struct aml_sha256_state *md, unsigned char *out)
+ {
+ 	int i;
+ 
+diff --git a/project_w1/vmac/crypto/sha256.c b/project_w1/vmac/crypto/sha256.c
+index ea72732..c18b844 100644
+--- a/project_w1/vmac/crypto/sha256.c
++++ b/project_w1/vmac/crypto/sha256.c
+@@ -89,7 +89,7 @@ int hmac_sha256_vector(const u8 *key, size_t key_len, size_t num_elem,
+ 
+ 
+ /**
+- * hmac_sha256 - HMAC-SHA256 over data buffer (RFC 2104)
++ * aml_hmac_sha256 - HMAC-SHA256 over data buffer (RFC 2104)
+  * @key: Key for HMAC operations
+  * @key_len: Length of the key in bytes
+  * @data: Pointers to the data area
+@@ -97,7 +97,7 @@ int hmac_sha256_vector(const u8 *key, size_t key_len, size_t num_elem,
+  * @mac: Buffer for the hash (32 bytes)
+  * Returns: 0 on success, -1 on failure
+  */
+-int hmac_sha256(const u8 *key, size_t key_len, const u8 *data,
++int aml_hmac_sha256(const u8 *key, size_t key_len, const u8 *data,
+ 		size_t data_len, u8 *mac)
+ {
+ 	return hmac_sha256_vector(key, key_len, 1, &data, &data_len, mac);
+diff --git a/project_w1/vmac/crypto/sha256.h b/project_w1/vmac/crypto/sha256.h
+index 5219022..b46b3b6 100644
+--- a/project_w1/vmac/crypto/sha256.h
++++ b/project_w1/vmac/crypto/sha256.h
+@@ -13,7 +13,7 @@
+ 
+ int hmac_sha256_vector(const u8 *key, size_t key_len, size_t num_elem,
+ 		       const u8 *addr[], const size_t *len, u8 *mac);
+-int hmac_sha256(const u8 *key, size_t key_len, const u8 *data,
++int aml_hmac_sha256(const u8 *key, size_t key_len, const u8 *data,
+ 		size_t data_len, u8 *mac);
+ int sha256_prf(const u8 *key, size_t key_len, const char *label,
+ 	       const u8 *data, size_t data_len, u8 *buf, size_t buf_len);
+diff --git a/project_w1/vmac/crypto/sha256_i.h b/project_w1/vmac/crypto/sha256_i.h
+index a502d2b..23a6c2b 100644
+--- a/project_w1/vmac/crypto/sha256_i.h
++++ b/project_w1/vmac/crypto/sha256_i.h
+@@ -11,15 +11,15 @@
+ 
+ #define SHA256_BLOCK_SIZE 64
+ 
+-struct sha256_state {
++struct aml_sha256_state {
+ 	u64 length;
+ 	u32 state[8], curlen;
+ 	u8 buf[SHA256_BLOCK_SIZE];
+ };
+ 
+-void sha256_init(struct sha256_state *md);
+-int sha256_process(struct sha256_state *md, const unsigned char *in,
++void aml_sha256_init(struct aml_sha256_state *md);
++int sha256_process(struct aml_sha256_state *md, const unsigned char *in,
+ 		   unsigned long inlen);
+-int sha256_done(struct sha256_state *md, unsigned char *out);
++int sha256_done(struct aml_sha256_state *md, unsigned char *out);
+ 
+ #endif /* SHA256_I_H */
+diff --git a/project_w1/vmac/rc80211_minstrel.c b/project_w1/vmac/rc80211_minstrel.c
+index deae2c9..05d82e1 100644
+--- a/project_w1/vmac/rc80211_minstrel.c
++++ b/project_w1/vmac/rc80211_minstrel.c
+@@ -68,6 +68,19 @@ extern unsigned int HZ;
+ #include "wifi_rate_ctrl.h"
+ #include "fi_sdio.h"
+ 
++/* Dropped from mac80211 upstream; only the 5/10MHz rate flags matter here. */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
++static inline enum ieee80211_rate_flags
++ieee80211_chandef_rate_flags(struct cfg80211_chan_def *chandef)
++{
++    switch (chandef->width) {
++    case NL80211_CHAN_WIDTH_5:  return IEEE80211_RATE_SUPPORTS_5MHZ;
++    case NL80211_CHAN_WIDTH_10: return IEEE80211_RATE_SUPPORTS_10MHZ;
++    default:                    return 0;
++    }
++}
++#endif
++
+ /* convert mac80211 rate index to local array index */
+ static inline int rix_to_ndx(struct minstrel_sta_info *mi, int rix)
+ {
+diff --git a/project_w1/vmac/wifi_cfg80211.c b/project_w1/vmac/wifi_cfg80211.c
+index 2f1b6d6..13e6c89 100644
+--- a/project_w1/vmac/wifi_cfg80211.c
++++ b/project_w1/vmac/wifi_cfg80211.c
+@@ -28,7 +28,7 @@
+ #include "wifi_drv_capture.h"
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+ #endif
+ 
+ #ifdef CONFIG_AML_CFG80211
+@@ -2180,7 +2180,7 @@ exit:
+     return ret;
+ }
+ 
+-static int vm_cfg80211_set_wiphy_params(struct wiphy *wiphy, unsigned int changed)
++static int vm_cfg80211_set_wiphy_params(struct wiphy *wiphy, int radio_idx, unsigned int changed)
+ {
+     struct wlan_net_vif *wnet_vif = wiphy_to_adapter(wiphy);
+     unsigned short retry_short = 0;
+@@ -2325,9 +2325,7 @@ vm_cfg80211_leave_ibss(struct wiphy *wiphy, struct net_device *dev)
+ 
+ 
+ static int
+-vm_cfg80211_set_tx_power(struct wiphy *wiphy,
+-    struct wireless_dev *wdev,
+-    enum nl80211_tx_power_setting type, int dbm)
++vm_cfg80211_set_tx_power(struct wiphy *wiphy, struct wireless_dev *wdev, int radio_idx, enum nl80211_tx_power_setting type, int dbm)
+ {
+     struct wlan_net_vif *wnet_vif = wiphy_to_adapter(wiphy);
+     struct wifi_mac *wifimac = wnet_vif->vm_wmac;
+@@ -2341,8 +2339,7 @@ vm_cfg80211_set_tx_power(struct wiphy *wiphy,
+ }
+ 
+ static int
+-vm_cfg80211_get_tx_power(struct wiphy *wiphy,
+-    struct wireless_dev *wdev, int *dbm)
++vm_cfg80211_get_tx_power(struct wiphy *wiphy, struct wireless_dev *wdev, int radio_idx, unsigned int link_id, int *dbm)
+ {
+     struct wlan_net_vif *wnet_vif = wiphy_to_adapter(wiphy);
+     struct wifi_mac *wifimac = wnet_vif->vm_wmac;
+@@ -4221,9 +4218,9 @@ static int vm_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
+     return ret;
+ }
+ 
+-static int vm_cfg80211_change_beacon(struct wiphy *wiphy,
+-    struct net_device *ndev, struct cfg80211_beacon_data *info)
++static int vm_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *ndev, struct cfg80211_ap_update *ap_upd)
+ {
++    struct cfg80211_beacon_data *info = &ap_upd->beacon;
+     int ret = 0;
+     struct wlan_net_vif *wnet_vif = wiphy_to_adapter(wiphy);
+ 
+@@ -5295,7 +5292,7 @@ vm_cfg80211_set_txq_params(struct wiphy *wiphy, struct net_device *dev,
+ }
+ 
+ static int
+-vm_cfg80211_set_antenna(struct wiphy *wiphy, unsigned int tx_ant, unsigned int rx_ant)
++vm_cfg80211_set_antenna(struct wiphy *wiphy, int radio_idx, unsigned int tx_ant, unsigned int rx_ant)
+ {
+     ERROR_DEBUG_OUT("no support yet \n");
+     return -1;
+@@ -5474,7 +5471,7 @@ vm_cfg80211_channel_switch(struct wiphy *wiphy, struct net_device *dev,
+ }
+ 
+ static int
+-vm_cfg80211_get_antenna(struct wiphy *wiphy, unsigned int *tx_ant, unsigned int *rx_ant)
++vm_cfg80211_get_antenna(struct wiphy *wiphy, int radio_idx, unsigned int *tx_ant, unsigned int *rx_ant)
+ {
+     ERROR_DEBUG_OUT("no support yet \n");
+     return -1;
+@@ -5535,8 +5532,7 @@ vm_cfg80211_set_cqm_txe_cfg(struct wiphy *wiphy,struct net_device *dev,
+ }
+ 
+ static int
+-vm_cfg80211_set_monitor_channel(struct wiphy *wiphy,
+-                                struct cfg80211_chan_def *chandef)
++vm_cfg80211_set_monitor_channel(struct wiphy *wiphy, struct net_device *ndev, struct cfg80211_chan_def *chandef)
+ {
+     struct wlan_net_vif *wnet_vif = wiphy_to_adapter(wiphy);
+ 
+diff --git a/project_w1/vmac/wifi_common.c b/project_w1/vmac/wifi_common.c
+index be512ad..d7386dc 100644
+--- a/project_w1/vmac/wifi_common.c
++++ b/project_w1/vmac/wifi_common.c
+@@ -16,7 +16,7 @@
+ #include "wifi_common.h"
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+ #endif
+ 
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
+diff --git a/project_w1/vmac/wifi_drv_capture.c b/project_w1/vmac/wifi_drv_capture.c
+index d63df16..1bd642c 100644
+--- a/project_w1/vmac/wifi_drv_capture.c
++++ b/project_w1/vmac/wifi_drv_capture.c
+@@ -2,7 +2,7 @@
+ #include<asm/div64.h>
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+ #endif
+ 
+ #ifdef WIFI_CAPTURE
+diff --git a/project_w1/vmac/wifi_drv_config.c b/project_w1/vmac/wifi_drv_config.c
+index b6c89f7..889a785 100644
+--- a/project_w1/vmac/wifi_drv_config.c
++++ b/project_w1/vmac/wifi_drv_config.c
+@@ -17,7 +17,7 @@
+ #include "wifi_debug.h"
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+ #endif
+ 
+ int drv_set_config(void * dev, enum cip_param_id id, int data)
+diff --git a/project_w1/vmac/wifi_hal.c b/project_w1/vmac/wifi_hal.c
+index 1bd32c7..2dee980 100644
+--- a/project_w1/vmac/wifi_hal.c
++++ b/project_w1/vmac/wifi_hal.c
+@@ -2519,7 +2519,7 @@ int hal_work_thread(void *param)
+     PRINT("%s(%d)  =====creat thread hal_world_thread<=====\n",__func__,__LINE__);
+ 
+     sch_param.sched_priority = 91;
+-    sched_setscheduler(current, SCHED_RR, &sch_param);
++    sched_set_fifo_low(current);
+ 
+     WAKE_LOCK_INIT(hal_priv,WAKE_LOCK_WORK,"hal_work_thread");
+     while (!hal_priv->work_thread_quit)
+@@ -2583,7 +2583,7 @@ int hal_txok_thread(void *param)
+     unsigned char queue_id = 0;
+ 
+     sch_param.sched_priority = 91;
+-    sched_setscheduler(current, SCHED_RR, &sch_param);
++    sched_set_fifo_low(current);
+     WAKE_LOCK_INIT(hal_priv, WAKE_LOCK_TXOK, "hal_txok_thread");
+     while (!hal_priv->txok_thread_quit)
+     {
+@@ -2665,7 +2665,7 @@ int hal_rx_thread(void *param)
+ #endif
+ 
+     sch_param.sched_priority = 91;
+-    sched_setscheduler(current, SCHED_FIFO, &sch_param);
++    sched_set_fifo(current);
+ 
+     printk("%s(%d)  =====creat thread hal_rx_thread<=====\n",__func__,__LINE__);
+ 
+@@ -2783,7 +2783,7 @@ int hi_irq_thread(void *param)
+     struct sched_param sch_param;
+ 
+     sch_param.sched_priority = 93;
+-    sched_setscheduler(current, SCHED_FIFO, &sch_param);
++    sched_set_fifo(current);
+     hal_priv->hi_task_stop = 0;
+     WAKE_LOCK_INIT(hal_priv,WAKE_LOCK_HI_IRQ_THREAD,"hi_irq_thread");
+     while (!hal_priv->hi_irq_thread_quit)
+diff --git a/project_w1/vmac/wifi_hal_cmd.c b/project_w1/vmac/wifi_hal_cmd.c
+index f328c3c..67703b2 100644
+--- a/project_w1/vmac/wifi_hal_cmd.c
++++ b/project_w1/vmac/wifi_hal_cmd.c
+@@ -39,7 +39,7 @@ namespace FW_NAME
+ #endif
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+ #endif
+ 
+ #define WIFI_CONF_PATH "/vendor/etc/wifi/w1"
+diff --git a/project_w1/vmac/wifi_hal_com.h b/project_w1/vmac/wifi_hal_com.h
+index abe29a6..9d9d094 100644
+--- a/project_w1/vmac/wifi_hal_com.h
++++ b/project_w1/vmac/wifi_hal_com.h
+@@ -1,6 +1,6 @@
+ #ifndef _TOTAL_H_
+ #define _TOTAL_H_
+-#define __INLINE   __inline
++#define __INLINE static inline
+ 
+ #ifndef _STA2_DRV_
+ #define _STA2_DRV_   1
+diff --git a/project_w1/vmac/wifi_hal_txdesc.c b/project_w1/vmac/wifi_hal_txdesc.c
+index 7e7cc3f..c765a6e 100644
+--- a/project_w1/vmac/wifi_hal_txdesc.c
++++ b/project_w1/vmac/wifi_hal_txdesc.c
+@@ -550,7 +550,7 @@ unsigned short Hal_TxDescriptor_VHT_GetTxTime(unsigned char mcs ,unsigned short
+     return duration;
+ }
+ 
+-__INLINE static unsigned short Hal_TxDescriptor_HT_GetDataTime(unsigned char mcs,
++__INLINE unsigned short Hal_TxDescriptor_HT_GetDataTime(unsigned char mcs,
+     unsigned short pktlen,unsigned char b_40M)
+ {
+ 
+diff --git a/project_w1/vmac/wifi_mac_if.c b/project_w1/vmac/wifi_mac_if.c
+index 19327b0..19529d2 100644
+--- a/project_w1/vmac/wifi_mac_if.c
++++ b/project_w1/vmac/wifi_mac_if.c
+@@ -1539,8 +1539,12 @@ void wifi_mac_tx_lock_timer_attach(void)
+     struct drv_private *drv_priv = drv_get_drv_priv();
+ 
+     lock_kt = ktime_set(0, 1500000 * drv_priv->drv_config.cfg_hrtimer_interval);
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
++    hrtimer_setup(&hr_lock_timer, wifi_mac_set_tx_lock_timeout, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++#else
+     hrtimer_init(&hr_lock_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+     hr_lock_timer.function = wifi_mac_set_tx_lock_timeout;
++#endif
+     hrtimer_start(&hr_lock_timer, lock_kt, HRTIMER_MODE_REL);
+     g_hr_lock_timer_valid = 1;
+ }
+diff --git a/project_w1/vmac/wifi_mac_scan.c b/project_w1/vmac/wifi_mac_scan.c
+index b966616..3406fe4 100644
+--- a/project_w1/vmac/wifi_mac_scan.c
++++ b/project_w1/vmac/wifi_mac_scan.c
+@@ -1123,8 +1123,13 @@ wifi_mac_scan_chk_leakap_done_process(struct hrtimer *timer)
+ 
+ void wifi_mac_scan_chk_leakap_hrtimer_attach(struct wifi_mac *wifimac)
+ {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
++    hrtimer_setup(&wifimac->wm_scan->scan_hr_timer, wifi_mac_scan_chk_leakap_done_process,
++                  CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++#else
+     hrtimer_init(&wifimac->wm_scan->scan_hr_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+     wifimac->wm_scan->scan_hr_timer.function = wifi_mac_scan_chk_leakap_done_process;
++#endif
+ }
+ 
+ 
+diff --git a/project_w1/vmac/wifi_share_fifo.h b/project_w1/vmac/wifi_share_fifo.h
+index 8bb71ef..f2c44e2 100644
+--- a/project_w1/vmac/wifi_share_fifo.h
++++ b/project_w1/vmac/wifi_share_fifo.h
+@@ -125,7 +125,7 @@ unsigned char CO_SharedFifoEmpty(struct _CO_SHARED_FIFO *SharedFifoPtr, unsigned
+  *
+  *****************************************************************************************
+  */
+-static __INLINE struct _CO_SF_BLOCK_IDX *CO_SharedFifoGetInBlockIdxPtr(struct _CO_SHARED_FIFO *const SharedFifoPtr,
++__INLINE struct _CO_SF_BLOCK_IDX *CO_SharedFifoGetInBlockIdxPtr(struct _CO_SHARED_FIFO *const SharedFifoPtr,
+     const unsigned char BlockID)
+ {
+     /* Embedded processor */
+@@ -150,7 +150,7 @@ static __INLINE struct _CO_SF_BLOCK_IDX *CO_SharedFifoGetInBlockIdxPtr(struct _C
+  *
+  *****************************************************************************************
+  */
+-static __INLINE unsigned char * CO_SharedFifoPick
++__INLINE unsigned char * CO_SharedFifoPick
+     (struct _CO_SHARED_FIFO *const SharedFifoPtr, const unsigned char BlockID)
+ {
+     // ASSERT(CO_SharedFifoNbElt(SharedFifoPtr, BlockID) > 0) ;

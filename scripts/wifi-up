@@ -1,0 +1,104 @@
+#!/bin/bash
+# Bring up the on-board WiFi (iTON AW3155-50R, Amlogic W155S1) on a Tanix W2.
+#
+#   wifi-up          bring the chip up
+#   wifi-up status   show the current state
+#
+# ---------------------------------------------------------------------------
+# 1. SUSCLK (module pin 31) needs a 32.768kHz reference. On this board that pin
+#    is GPIOX_16, driven by PWM_E of pwm_ef (fe05c000) -- confirmed on a scope by
+#    toggling the pin as a GPIO and watching SUSCLK follow.
+#
+# 2. The mainline meson-s4 PWM driver raises its own input clock as the period
+#    shortens, to keep duty resolution, and for 32.768kHz it selects 1.476GHz
+#    (the video PLL) which the PWM block cannot run at, so the output dies.
+#    Measured: 45035ns -> 738MHz works, 44035ns -> 1476MHz is dead. pwme_rate.ko
+#    caps that clock at 24MHz, leaving 732 counts for a clean 32.768kHz.
+#
+# 3. mmc-pwrseq-simple owns the clock through the sdio-32k "pwm-clock" node but
+#    only enables it around an SDIO probe, then drops it when no card answers --
+#    and the chip cannot answer until it has had the clock. pwme_rate.ko takes a
+#    second reference on that clock so it keeps running.
+#
+#    Do NOT unbind sdio-32k from pwm-clock to get at the PWM directly: that
+#    unregisters a clock mmc-pwrseq still points at, and the next mmc_rescan()
+#    oopses in mmc_pwrseq_reset(), killing SDIO scanning for good.
+#
+# 4. WL_REG_ON (chip enable, GPIOX_6) is power cycled by pwme_rate.ko: a warm
+#    reboot never drops the rail, and the vendor driver crashes if the chip is
+#    still running from a previous boot.
+#
+# 5. The MAC is passed to the driver. Without it the vendor code builds one from
+#    get_jiffies_64() and the box gets a new DHCP lease on every boot.
+# ---------------------------------------------------------------------------
+set -u
+
+W1=/root/w1build/w1/project_w1/vmac
+PWME=/root/pwme/pwme_rate.ko
+MAC=${WIFI_MAC:-02:00:00:00:00:01}   # set to your own; see README ("Stable MAC")
+
+status() {
+    local c p
+    for c in /sys/class/pwm/pwmchip*; do
+        case "$(readlink -f "$c/device")" in *fe05c000.pwm) p="$c";; esac
+    done
+    echo "clock ceiling  : $(lsmod | grep -q pwme_rate && echo applied || echo "NOT applied")"
+    echo "SUSCLK         : $(grep -q . /dev/null 2>&1; dmesg | grep -m1 'SUSCLK enable' | sed 's/.*pwme: //' || echo unknown)"
+    echo "driver         : $(lsmod | grep -q vlsicomm && echo loaded || echo "not loaded")"
+    echo "SDIO functions : $(ls /sys/bus/sdio/devices/ 2>/dev/null | wc -l)"
+    echo "MAC            : $(cat /sys/class/net/wlan0/address 2>/dev/null || echo -)"
+    echo "interfaces     : $(ls /sys/class/net | tr '\n' ' ')"
+}
+
+[ "${1:-up}" = status ] && { status; exit 0; }
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+
+# The vendor driver cannot be unloaded (rmmod aml_sdio segfaults), so once it is
+# in, redoing this needs a reboot.
+if lsmod | grep -q vlsicomm; then
+    echo "driver already loaded; reboot first to redo this"
+    status
+    exit 0
+fi
+
+echo "1/3 clock ceiling, SUSCLK and chip power"
+lsmod | grep -q pwme_rate || insmod "$PWME" || exit 1
+
+echo "2/3 waiting for the chip on the SDIO bus"
+# pwme_rate.ko power cycles the chip, so any card already on the bus is torn
+# down and re-enumerated ("mmc2: card 0000 removed" then "new ... SDIO card").
+# Waiting for the first non-zero count races that removal: the old instance is
+# still listed, the loop exits, and the count is zero a moment later. Wait for
+# the count to stay non-zero instead.
+stable=0
+for i in $(seq 25); do
+    n=$(ls /sys/bus/sdio/devices/ 2>/dev/null | wc -l)
+    if [ "$n" -gt 0 ]; then
+        stable=$((stable + 1))
+        [ "$stable" -ge 3 ] && break
+    else
+        stable=0
+    fi
+    sleep 1
+done
+if [ "$stable" -lt 3 ]; then
+    echo "    no card - check SUSCLK (GPIOX_16) and WL_REG_ON (GPIOX_6) on a scope"
+    status
+    exit 1
+fi
+echo "    card up ($n functions)"
+
+echo "3/3 loading the driver"
+modprobe cfg80211
+insmod "$W1/aml_sdio.ko"
+# aml_sdio probes the card asynchronously; vlsicomm's init checks the flag that
+# probe sets and bails out with -ENODEV if it runs too early, so give it time
+# and retry rather than losing the race.
+for i in 1 2 3 4 5; do
+    sleep 2
+    insmod "$W1/vlsicomm.ko" wifi_mac="$MAC" 2>/dev/null && break
+done
+sleep 6
+
+echo
+status
